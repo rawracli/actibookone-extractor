@@ -315,12 +315,37 @@ export async function downloadBook(url, outputDir, options = {}) {
     if (type.startsWith('image/')) imageLog.push({ status: response.status(), url: response.url(), contentType: type });
   });
 
-  const infoPromise = page.waitForResponse((r) => new URL(r.url()).pathname.endsWith('/contentinfo.json') && r.status() === 200, { timeout: 90000 });
-  const templatePromise = page.waitForResponse((r) => /\/images\/1\/\d+\.jpg$/.test(new URL(r.url()).pathname) && r.status() === 200, { timeout: 90000 });
+  // Capture responses via page.on('response') to avoid waitForResponse race conditions
+  let infoResponse = null;
+  let templateResponse = null;
+  const infoPromise = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Timeout waiting for contentinfo.json')), 90000);
+    page.on('response', (response) => {
+      try {
+        if (new URL(response.url()).pathname.endsWith('/contentinfo.json') && response.status() === 200) {
+          clearTimeout(timer);
+          infoResponse = response;
+          resolve(response);
+        }
+      } catch {}
+    });
+  });
+  const templatePromise = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Timeout waiting for source image response')), 90000);
+    page.on('response', (response) => {
+      try {
+        if (/\/images\/1\/\d+\.jpg$/.test(new URL(response.url()).pathname) && response.status() === 200) {
+          clearTimeout(timer);
+          templateResponse = response;
+          resolve(response);
+        }
+      } catch {}
+    });
+  });
 
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
 
-  const infoResponse = await infoPromise;
+  await infoPromise;
   const infoText = await infoResponse.text();
   const info = JSON.parse(infoText);
   const total = Number(info.total);
@@ -329,7 +354,7 @@ export async function downloadBook(url, outputDir, options = {}) {
     throw new Error(`Unexpected total: ${info.total}`);
   }
 
-  const templateResponse = await templatePromise;
+  await templatePromise;
   const templateUrl = new URL(templateResponse.url());
   const match = templateUrl.pathname.match(/^(.*\/images\/1\/)\d+\.jpg$/);
   if (!match || !templateUrl.search) {
