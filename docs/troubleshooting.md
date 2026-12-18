@@ -5,13 +5,13 @@
 ### `Error: Could not derive signed image URL template`
 
 **Likely causes**:
-- Wrong URL format (must be ActiBook One detail page with `param` query)
+- Wrong URL format (must be ActiBookOne detail page with `param` query)
 - Page not fully loaded before timeout (try `recon --headed` to debug)
 - Viewer structure changed (iframe missing, `contentinfo.json` not found)
 
 **Fix**:
 - Run `npx actibookone-extractor recon "<url>" --headed` to see what the viewer loads
-- Verify the URL is a valid ActiBook One detail page (host `saas.actibookone.com`, path `/content/detail`, query `param`)
+- Verify the URL is a valid ActiBookOne detail page (host `saas.actibookone.com`, path `/content/detail`, query `param`)
 - Re-run the command; a new browser session obtains a fresh signature
 
 ### Signed URL expired (403/404 on image requests during download)

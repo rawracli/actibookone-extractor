@@ -2,7 +2,7 @@
 
 ## Overview
 
-The ActiBook One viewer loads pages through an iframe (`/pdfViewer/actibook.html`). Each book page is rendered as a CSS `background-image` on elements with IDs like `book_page_1`, `book_page_2`, etc. Canvases in the viewer are used for annotations, search highlights, and text selection - **not** for the page images themselves.
+The ActiBookOne viewer loads pages through an iframe (`/pdfViewer/actibook.html`). Each book page is rendered as a CSS `background-image` on elements with IDs like `book_page_1`, `book_page_2`, etc. Canvases in the viewer are used for annotations, search highlights, and text selection - **not** for the page images themselves.
 
 The extractor obtains the **original JPEG files** that the viewer downloads, preserving full quality and avoiding any re-sampling or screenshot artifacts.
 

@@ -1,6 +1,6 @@
-# ActiBook One Extractor
+# ActiBookOne Extractor
 
-> **A CLI tool to download original page images from ActiBook One viewers and build verified, image-based PDFs.**
+> **A CLI tool to download original page images from ActiBookOne viewers and build verified, image-based PDFs.**
 
 [![CI](https://github.com/USERNAME/actibookone-extractor/actions/workflows/ci.yml/badge.svg)](https://github.com/USERNAME/actibookone-extractor/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -10,7 +10,7 @@
 
 ## Features
 
-- **Extracts original JPEG pages** directly from the ActiBook One viewer's network responses - no screenshots, no re-encoding.
+- **Extracts original JPEG pages** directly from the ActiBookOne viewer's network responses - no screenshots, no re-encoding.
 - **Resume-safe downloads**: atomic writes, 3 retries per page, 1–2 s random delay, skips already-valid files.
 - **PDF without re-encoding**: `pdf-lib` embeds the original JPEGs; page size matches the source pixel dimensions at 288 DPI (2060 × 2912 px → 515 × 728 pt).
 - **Byte-level verification**: every embedded DCTDecode stream is compared byte-for-byte with its source JPEG.
@@ -21,8 +21,6 @@
 
 - **Node.js ≥ 20**
 - **Playwright Chromium** (bundled; installed via `npx playwright install chromium`)
-
-No Python, ImageMagick, Poppler, or other system tools required.
 
 ---
 
@@ -38,10 +36,10 @@ npm install
 npx playwright install chromium
 
 # One-shot extraction → PDF
-npx actibookone-extractor "<ActiBook One detail URL>"
+npx actibookone-extractor "<ActiBookOne detail URL>"
 
 # Alternative using npm script:
-npm run extract -- "<ActiBook One detail URL>"
+npm run extract -- "<ActiBookOne detail URL>"
 ```
 
 Output goes to `./output/<contentId>/`:
@@ -124,13 +122,13 @@ output/<contentId>/
     └── recon.json          # viewer diagnostics
 ```
 
-Page numbering: `source_001.jpg` … `source_NNN.jpg` follow the **source index**, not the printed page number. The PDF contains one source page per PDF page, in source order.
+Page numbering: `source_001.jpg` … `source_NNN.jpg` follow the source index. The PDF contains one source page per PDF page, in source order.
 
 ---
 
 ## How It Works
 
-1. **Recon**: Opens the ActiBook One detail URL in Playwright Chromium, records all `image/*` network responses, and reads `contentinfo.json` for the total page count.
+1. **Recon**: Opens the ActiBookOne detail URL in Playwright Chromium, records all `image/*` network responses, and reads `contentinfo.json` for the total page count.
 2. **Signed URL**: Captures a live image response, preserves its signed query exactly, and derives the template `prefix + page_number.jpg + signature`.
 3. **Download**: Iterates pages, downloads each JPEG with retries and atomic `.part` → `rename`. Validates SOI (`0xFFD8`) and EOI (`0xFFD9`) markers.
 4. **PDF Build**: Uses `pdf-lib` to embed every JPEG directly via `embedJpg` (no re-encoding). Page size = source pixels / 288 DPI × 72 = 515 × 728 pt for 2060 × 2912 px sources. Each page's size is derived from its actual JPEG dimensions.
@@ -158,9 +156,8 @@ Full guide: [docs/troubleshooting.md](docs/troubleshooting.md)
 ## Limitations
 
 - **Image-based PDF only** - no OCR, no selectable text layer.
-- **ActiBook One only** - other viewers or future structure changes may break extraction.
+- **ActiBookOne only** - other viewers or future structure changes may break extraction.
 - **Signed URLs are temporary** - they expire; re-run to refresh.
-- **End-to-end extraction tested on Linux only**; CI runs unit tests on Linux/macOS/Windows (Node 20 and 22). Windows/macOS end-to-end not manually verified.
 
 ---
 
