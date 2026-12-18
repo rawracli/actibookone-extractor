@@ -10,6 +10,15 @@ program
   .description('Download original ActiBook One page images and build a verified PDF')
   .version('1.0.0')
   .arguments('[url]')
+  .option('-o, --out <dir>', 'Output directory (default: ./output/<contentId>)')
+  .option('-c, --chrome-path <path>', 'Chromium executable path', process.env.CHROME_PATH)
+  .option('--headed', 'Run browser in headed mode')
+  .option('--delay-min <ms>', 'Minimum delay between pages (ms)', '1000')
+  .option('--delay-max <ms>', 'Maximum delay between pages (ms)', '2000')
+  .option('--retries <n>', 'Retries per page', '3')
+  .option('--pages <ranges>', 'Page ranges to download (e.g., 1-10,15)', '')
+  .option('--dpi <n>', 'DPI for PDF page size', '288')
+  .option('--quiet', 'Suppress progress output')
   .action(async (url, options) => {
     // Default action: full extract pipeline
     if (!url) {
@@ -129,9 +138,8 @@ program
   .description('Verify page count, dimensions, and byte identity of PDF vs source JPEGs')
   .action(async (bookDir) => {
     try {
-      const pdfFiles = (await import('node:fs/promises')).then(fs => fs.readdir(resolve(bookDir)))
-        .then(files => files.filter(f => f.endsWith('.pdf')));
-      const pdfFilesResult = await pdfFiles;
+      const fs = await import('node:fs/promises');
+      const pdfFilesResult = (await fs.readdir(resolve(bookDir))).filter(f => f.endsWith('.pdf'));
       if (pdfFilesResult.length === 0) throw new Error('No PDF found in book directory');
       const pdfPath = resolve(bookDir, pdfFilesResult[0]);
       const sourceDirPath = resolve(bookDir, 'raw');
