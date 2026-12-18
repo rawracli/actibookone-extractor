@@ -14,8 +14,8 @@ export function logsDir(outputDir) {
   return join(outputDir, 'logs');
 }
 
-export function sourcePath(rawDir, page) {
-  return join(rawDir, `source_${String(page).padStart(3, '0')}.jpg`);
+export function sourcePath(rawDir, page, ext = 'jpg') {
+  return join(rawDir, `source_${String(page).padStart(3, '0')}.${ext}`);
 }
 
 export async function ensureDirs(outputDir) {
@@ -83,6 +83,26 @@ export async function isValidJpeg(path) {
   }
 }
 
+export async function isValidPng(path) {
+  try {
+    const stat = await import('node:fs/promises').then(fs => fs.stat(path));
+    if (stat.size < 100) return false;
+    const fd = await import('node:fs/promises').then(fs => fs.open(path, 'r'));
+    const header = Buffer.alloc(8);
+    await fd.read(header, 0, 8, 0);
+    await fd.close();
+    return header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e && header[3] === 0x47 &&
+           header[4] === 0x0d && header[5] === 0x0a && header[6] === 0x1a && header[7] === 0x0a;
+  } catch {
+    return false;
+  }
+}
+
+export async function isValidImage(path) {
+  if (path.endsWith('.png')) return isValidPng(path);
+  return isValidJpeg(path);
+}
+
 export async function downloadJpeg(session, url, dest, headers) {
   const response = await session.request.get(url, {
     timeout: 60000,
@@ -98,14 +118,14 @@ export async function downloadJpeg(session, url, dest, headers) {
   if (response.status() !== 200) {
     throw new Error(`HTTP ${response.status()}`);
   }
-  if (!contentType.toLowerCase().startsWith('image/jpeg')) {
+  if (!contentType.toLowerCase().startsWith('image/')) {
     throw new Error(`Unexpected Content-Type: ${contentType}`);
   }
   const tmp = `${dest}.part`;
   const { default: fs } = await import('node:fs/promises');
   await fs.writeFile(tmp, body);
-  if (!(await isValidJpeg(tmp))) {
-    throw new Error(`Invalid or truncated JPEG (${body.length} bytes)`);
+  if (!(await isValidImage(tmp))) {
+    throw new Error(`Invalid or truncated image (${body.length} bytes)`);
   }
   await import('node:fs/promises').then(fs => fs.rename(tmp, dest));
   return body.length;

@@ -57,26 +57,42 @@ export async function getJpegDimensionsFromFile(filePath) {
   return getJpegDimensions(buffer);
 }
 
+export function getPngDimensions(buffer) {
+  // PNG: 8-byte signature + 4-byte length + 4-byte "IHDR" + width(4) + height(4)
+  if (buffer.length < 24) throw new Error('Not a valid PNG (too short)');
+  if (buffer[0] !== 0x89 || buffer[1] !== 0x50 || buffer[2] !== 0x4e || buffer[3] !== 0x47) {
+    throw new Error('Not a valid PNG (missing signature)');
+  }
+  const width = buffer.readUInt32BE(16);
+  const height = buffer.readUInt32BE(20);
+  return { width, height };
+}
+
+export async function getImageDimensions(buffer, filePath) {
+  if (filePath.endsWith('.png')) return getPngDimensions(buffer);
+  return getJpegDimensions(buffer);
+}
+
 export async function buildPdf(sourceDir, outputPath, _options = {}) {
   const pdfDoc = await PDFDocument.create();
   const pageIndices = [];
 
   const fs = await import('node:fs/promises');
   const files = (await fs.readdir(sourceDir))
-    .filter(f => f.startsWith('source_') && f.endsWith('.jpg'))
+    .filter(f => f.startsWith('source_') && (f.endsWith('.jpg') || f.endsWith('.png')))
     .sort((a, b) => {
-      const na = parseInt(a.match(/source_(\d+)\.jpg/)?.[1] || '0', 10);
-      const nb = parseInt(b.match(/source_(\d+)\.jpg/)?.[1] || '0', 10);
+      const na = parseInt(a.match(/source_(\d+)\.(jpg|png)/i)?.[1] || '0', 10);
+      const nb = parseInt(b.match(/source_(\d+)\.(jpg|png)/i)?.[1] || '0', 10);
       return na - nb;
     });
 
   for (const file of files) {
     const filePath = join(sourceDir, file);
     const imageBytes = await readFile(filePath);
-    const { width, height } = await getJpegDimensions(imageBytes);
+    const { width, height } = await getImageDimensions(imageBytes, file);
     const pageSize = computePageSize(width, height, 288);
 
-    const image = await pdfDoc.embedJpg(imageBytes);
+    const image = file.endsWith('.png') ? await pdfDoc.embedPng(imageBytes) : await pdfDoc.embedJpg(imageBytes);
     const page = pdfDoc.addPage([pageSize.width, pageSize.height]);
     page.drawImage(image, {
       x: 0,
@@ -124,7 +140,8 @@ export async function verifyPdf(pdfPath, sourceDir) {
       const dict = obj?.dict || obj;
       if (!dict || typeof dict.get !== 'function') continue;
       if (dict.get(PDFName.of('Subtype'))?.toString() !== '/Image') continue;
-      if (dict.get(PDFName.of('Filter'))?.toString() !== '/DCTDecode') continue;
+      const filter = dict.get(PDFName.of('Filter'))?.toString();
+      if (filter !== '/DCTDecode' && filter !== '/FlateDecode') continue;
       const bytes = obj instanceof PDFRawStream ? obj.getContents() : (dict.getContents?.() ?? null);
       if (bytes) embeddedImages.push(bytes);
     }
@@ -132,10 +149,10 @@ export async function verifyPdf(pdfPath, sourceDir) {
 
   const fs = await import('node:fs/promises');
   const sourceFiles = (await fs.readdir(sourceDir))
-    .filter(f => f.startsWith('source_') && f.endsWith('.jpg'))
+    .filter(f => f.startsWith('source_') && (f.endsWith('.jpg') || f.endsWith('.png')))
     .sort((a, b) => {
-      const na = parseInt(a.match(/source_(\d+)\.jpg/)?.[1] || '0', 10);
-      const nb = parseInt(b.match(/source_(\d+)\.jpg/)?.[1] || '0', 10);
+      const na = parseInt(a.match(/source_(\d+)\.(jpg|png)/i)?.[1] || '0', 10);
+      const nb = parseInt(b.match(/source_(\d+)\.(jpg|png)/i)?.[1] || '0', 10);
       return na - nb;
     });
 

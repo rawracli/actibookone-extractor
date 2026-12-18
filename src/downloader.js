@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { sourcePath, rawDir, logsDir, ensureDirs, writeJsonAtomic, appendJsonl, maskSignedUrl, downloadJpeg, randomDelay, isValidJpeg } from './utils.js';
+import { sourcePath, rawDir, logsDir, ensureDirs, writeJsonAtomic, appendJsonl, maskSignedUrl, downloadJpeg, randomDelay, isValidImage } from './utils.js';
 import { resolvePages } from './pages.js';
 
 export async function recon(url, options = {}) {
@@ -334,7 +334,8 @@ export async function downloadBook(url, outputDir, options = {}) {
     const timer = setTimeout(() => reject(new Error('Timeout waiting for source image response')), 90000);
     page.on('response', (response) => {
       try {
-        if (/\/images\/1\/\d+\.jpg$/.test(new URL(response.url()).pathname) && response.status() === 200) {
+        // Match both JPEG and PNG source images from the book's image directory
+        if (/\/images\/1\/\d+\.(jpg|png)$/i.test(new URL(response.url()).pathname) && response.status() === 200) {
           clearTimeout(timer);
           templateResponse = response;
           resolve(response);
@@ -356,12 +357,13 @@ export async function downloadBook(url, outputDir, options = {}) {
 
   await templatePromise;
   const templateUrl = new URL(templateResponse.url());
-  const match = templateUrl.pathname.match(/^(.*\/images\/1\/)\d+\.jpg$/);
+  const match = templateUrl.pathname.match(/^(.*\/images\/1\/)(\d+)\.(jpg|png)$/i);
   if (!match || !templateUrl.search) {
     await browser.close();
     throw new Error('Could not derive signed source URL template');
   }
   const prefix = templateUrl.origin + match[1];
+  const ext = match[3].toLowerCase(); // 'jpg' or 'png'
   const signature = templateUrl.search;
 
   const viewerState = await page.frames().find((f) => f.url().includes('/pdfViewer/actibook.html')).evaluate(() => ({
@@ -389,7 +391,7 @@ export async function downloadBook(url, outputDir, options = {}) {
 
   const updateProgress = async (lastSource) => {
     const missing = [];
-    for (const n of pages) if (!await isValidJpeg(sourcePath(raw, n))) missing.push(n);
+    for (const n of pages) if (!await isValidImage(sourcePath(raw, n, ext))) missing.push(n);
     writeJsonAtomic(progressFile, { total: pages.length, present: pages.length - missing.length, missing, lastSource, updatedAt: new Date().toISOString() });
     writeJsonAtomic(join(logs, 'failures.json'), failures);
   };
@@ -399,24 +401,24 @@ export async function downloadBook(url, outputDir, options = {}) {
   const failedPages = [];
 
   for (const n of pages) {
-    const filename = sourcePath(raw, n);
-    if (await isValidJpeg(filename)) {
+    const filename = sourcePath(raw, n, ext);
+    if (await isValidImage(filename)) {
       const stat = await import('node:fs/promises').then(fs => fs.stat(filename));
       appendManifest({ source: n, status: 'skipped_valid_existing', bytes: stat.size });
       updateProgress(n);
       continue;
     }
 
-    const sourceUrl = `${prefix}${n}.jpg${signature}`;
+    const sourceUrl = `${prefix}${n}.${ext}${signature}`;
     let saved = false;
     let lastError = null;
 
     for (let attempt = 1; attempt <= 3 && !saved; attempt++) {
       try {
-        const bytes = await downloadJpeg(context, sourceUrl, sourcePath(raw, n), {});
+        const bytes = await downloadJpeg(context, sourceUrl, sourcePath(raw, n, ext), {});
         saved = true;
         appendManifest({ source: n, status: 'downloaded', attempt, bytes });
-        console.log(`[${pages.indexOf(n) + 1}/${pages.length}] downloaded ${sourcePath(raw, n)} (${bytes} bytes, attempt ${attempt})`);
+        console.log(`[${pages.indexOf(n) + 1}/${pages.length}] downloaded ${sourcePath(raw, n, ext)} (${bytes} bytes, attempt ${attempt})`);
       } catch (error) {
         lastError = String(error);
         console.error(`[${pages.indexOf(n) + 1}/${pages.length}] attempt ${attempt} failed: ${lastError}`);
@@ -433,7 +435,7 @@ export async function downloadBook(url, outputDir, options = {}) {
   }
 
   const missing = [];
-  for (const n of pages) if (!(await isValidJpeg(sourcePath(raw, n)))) missing.push(n);
+  for (const n of pages) if (!(await isValidImage(sourcePath(raw, n, ext)))) missing.push(n);
 
   const summary = { total: pages.length, missing, failures: failedPages };
   await writeJsonAtomic(join(logs, 'download-summary.json'), summary);
