@@ -99,8 +99,24 @@ export async function isValidPng(path) {
 }
 
 export async function isValidImage(path) {
-  if (path.endsWith('.png')) return isValidPng(path);
-  return isValidJpeg(path);
+  // Check magic bytes to determine actual format, regardless of extension
+  try {
+    const fd = await import('node:fs/promises').then(fs => fs.open(path, 'r'));
+    const header = Buffer.alloc(8);
+    await fd.read(header, 0, 8, 0);
+    await fd.close();
+    // PNG magic: 89 50 4E 47 0D 0A 1A 0A
+    if (header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e && header[3] === 0x47) {
+      return isValidPng(path);
+    }
+    // JPEG magic: FF D8
+    if (header[0] === 0xff && header[1] === 0xd8) {
+      return isValidJpeg(path);
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export async function downloadJpeg(session, url, dest, headers) {
