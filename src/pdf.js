@@ -1,0 +1,196 @@
+import { PDFDocument } from 'pdf-lib';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+export function computePageSize(imageWidth, imageHeight, dpi = 288) {
+  const widthPt = Math.round((imageWidth / dpi) * 72);
+  const heightPt = Math.round((imageHeight / dpi) * 72);
+  return { width: widthPt, height: heightPt };
+}
+
+export async function getJpegDimensions(buffer) {
+  // Parse JPEG SOF marker to get dimensions
+  // JPEG structure: SOI (0xFFD8) + APP/COM/DQT/DHT segments + SOF (0xFFC0-0xFFCF) + ...
+  let offset = 0;
+  if (buffer[0] !== 0xff || buffer[1] !== 0xd8) {
+    throw new Error('Not a valid JPEG (missing SOI)');
+  }
+  offset = 2;
+  
+  while (offset < buffer.length) {
+    if (buffer[offset] !== 0xff) {
+      throw new Error('Invalid JPEG marker');
+    }
+    const marker = buffer[offset + 1];
+    offset += 2;
+    
+    if (marker === 0xd9) { // EOI
+      break;
+    }
+    
+    if (marker === 0xda) { // SOS - start of scan, no more headers
+      break;
+    }
+    
+    // SOF markers: 0xc0-0xcf (except 0xc4, 0xc8, 0xcc which are DHT/DAC)
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      // SOF segment: length (2 bytes) + precision (1) + height (2) + width (2) + ...
+      if (offset + 6 > buffer.length) {
+        throw new Error('Truncated SOF segment');
+      }
+      const height = (buffer[offset + 1] << 8) | buffer[offset + 2];
+      const width = (buffer[offset + 3] << 8) | buffer[offset + 4];
+      return { width, height };
+    }
+    
+    // Skip segment data
+    if (offset + 2 > buffer.length) break;
+    const segmentLength = (buffer[offset] << 8) | buffer[offset + 1];
+    offset += segmentLength;
+  }
+  
+  throw new Error('Could not find SOF marker in JPEG');
+}
+
+export async function getJpegDimensionsFromFile(filePath) {
+  const buffer = await readFile(filePath);
+  return getJpegDimensions(buffer);
+}
+
+export async function buildPdf(sourceDir, outputPath, _options = {}) {
+  const pdfDoc = await PDFDocument.create();
+  const pageIndices = [];
+
+  const fs = await import('node:fs/promises');
+  const files = (await fs.readdir(sourceDir))
+    .filter(f => f.startsWith('source_') && f.endsWith('.jpg'))
+    .sort((a, b) => {
+      const na = parseInt(a.match(/source_(\d+)\.jpg/)?.[1] || '0', 10);
+      const nb = parseInt(b.match(/source_(\d+)\.jpg/)?.[1] || '0', 10);
+      return na - nb;
+    });
+
+  for (const file of files) {
+    const filePath = join(sourceDir, file);
+    const imageBytes = await readFile(filePath);
+    const { width, height } = await getJpegDimensions(imageBytes);
+    const pageSize = computePageSize(width, height, 288);
+
+    const image = await pdfDoc.embedJpg(imageBytes);
+    const page = pdfDoc.addPage([pageSize.width, pageSize.height]);
+    page.drawImage(image, {
+      x: 0,
+      y: 0,
+      width: pageSize.width,
+      height: pageSize.height,
+    });
+    pageIndices.push({ file, width, height, pageSize: { width: pageSize.width, height: pageSize.height } });
+  }
+
+  const tmpPath = `${outputPath}.tmp`;
+  const pdfBytes = await pdfDoc.save({ useObjectStreams: false });
+  await writeFile(tmpPath, pdfBytes);
+  await fs.rename(tmpPath, outputPath);
+
+  return {
+    pages: pageIndices.length,
+    pageSizes: pageIndices.map(p => `${p.pageSize.width} x ${p.pageSize.height} pts`),
+    pdfBytes: pdfBytes.length,
+    embeddedImages: pageIndices,
+  };
+}
+
+export async function verifyPdf(pdfPath, sourceDir) {
+  const pdfBytes = await readFile(pdfPath);
+  const pdfDoc = await PDFDocument.load(pdfBytes);
+
+  const pages = pdfDoc.getPages();
+  const embeddedImages = [];
+
+  for (const page of pages) {
+    const dict = page.dict;
+    const resources = dict.get('Resources');
+    if (!resources) continue;
+
+    const xObjects = resources.get('XObject');
+    if (!xObjects) continue;
+
+    const xObjectDict = xObjects.dict;
+    for (const key of xObjectDict.keys()) {
+      const obj = xObjectDict.get(key);
+      if (obj && obj.dict.get('Subtype')?.toString() === '/Image') {
+        const filter = obj.dict.get('Filter');
+        if (filter?.toString() === '/DCTDecode') {
+          const stream = await obj.getStream();
+          embeddedImages.push(stream);
+        }
+      }
+    }
+  }
+
+  const fs = await import('node:fs/promises');
+  const sourceFiles = (await fs.readdir(sourceDir))
+    .filter(f => f.startsWith('source_') && f.endsWith('.jpg'))
+    .sort((a, b) => {
+      const na = parseInt(a.match(/source_(\d+)\.jpg/)?.[1] || '0', 10);
+      const nb = parseInt(b.match(/source_(\d+)\.jpg/)?.[1] || '0', 10);
+      return na - nb;
+    });
+
+  // Get dimensions from actual JPEG files
+  const sourceDimensions = [];
+  for (const file of sourceFiles) {
+    const filePath = join(sourceDir, file);
+    const buffer = await readFile(filePath);
+    try {
+      const { width, height } = await getJpegDimensions(buffer);
+      sourceDimensions.push({ file, width, height });
+    } catch (e) {
+      sourceDimensions.push({ file, width: null, height: null, error: e.message });
+    }
+  }
+
+  const mismatches = [];
+
+  for (let i = 0; i < Math.min(embeddedImages.length, sourceFiles.length); i++) {
+    const sourcePath = join(sourceDir, sourceFiles[i]);
+    const sourceBytes = await readFile(sourcePath);
+    const embedded = embeddedImages[i];
+
+    if (sourceBytes.length !== embedded.length) {
+      mismatches.push({ index: i + 1, sourceFile: sourceFiles[i], reason: 'size mismatch' });
+      continue;
+    }
+
+    let match = true;
+    for (let j = 0; j < sourceBytes.length; j++) {
+      if (sourceBytes[j] !== embedded[j]) {
+        match = false;
+        break;
+      }
+    }
+    if (!match) {
+      mismatches.push({ index: i + 1, sourceFile: sourceFiles[i], reason: 'content mismatch' });
+    }
+  }
+
+  const pageSizes = pages.map((page, i) => {
+    const dims = sourceDimensions[i];
+    if (dims && dims.width && dims.height) {
+      const ps = computePageSize(dims.width, dims.height, 288);
+      return `${ps.width} x ${ps.height} pts`;
+    }
+    return 'unknown';
+  });
+
+  const pdfInfo = {
+    pages: pages.length,
+    embeddedImages: embeddedImages.length,
+    sourceFiles: sourceFiles.length,
+    pageSizes,
+    mismatches,
+    passed: mismatches.length === 0 && pages.length === sourceFiles.length,
+  };
+
+  return pdfInfo;
+}

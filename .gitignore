@@ -1,0 +1,16 @@
+node_modules/
+output/
+logs/
+*.pdf
+*.jpg
+*.jpeg
+*.png
+.env
+.env.*
+*.tmp
+*.part
+*.log
+coverage/
+.DS_Store
+viewer.png
+page.html
