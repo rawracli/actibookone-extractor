@@ -148,6 +148,7 @@ Details: [docs/how-it-works.md](docs/how-it-works.md)
 |-------|------------|
 | `Error: Could not derive signed image URL template` | Likely causes: wrong URL, page not fully loaded (try `recon --headed`), viewer structure changed. Re-run; a new browser session obtains a fresh signature. |
 | `Error: Browser not found` | Run `npx playwright install chromium` or set `CHROME_PATH` / `--chrome-path`. |
+| `playwright install` hangs or fails on unsupported distros | Playwright falls back to an Ubuntu Chromium build and extraction can hang. Download a Chromium for your distro manually, extract it, then pass `--chrome-path /path/to/chrome` or set `CHROME_PATH=/path/to/chrome`. |
 | Some pages missing in PDF | Check `logs/failures.json`. Re-run the same command to retry failed pages. |
 
 Full guide: [docs/troubleshooting.md](docs/troubleshooting.md)

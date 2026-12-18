@@ -1,4 +1,4 @@
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFRawStream } from 'pdf-lib';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -108,23 +108,25 @@ export async function verifyPdf(pdfPath, sourceDir) {
   const embeddedImages = [];
 
   for (const page of pages) {
-    const dict = page.dict;
-    const resources = dict.get('Resources');
+    const resources = page.node.get(PDFName.of('Resources'));
     if (!resources) continue;
-
-    const xObjects = resources.get('XObject');
+    const resDict = resources.dict || resources;
+    const xObjects = resDict.get(PDFName.of('XObject'));
     if (!xObjects) continue;
+    const xObjectDict = xObjects.dict || xObjects;
 
-    const xObjectDict = xObjects.dict;
     for (const key of xObjectDict.keys()) {
-      const obj = xObjectDict.get(key);
-      if (obj && obj.dict.get('Subtype')?.toString() === '/Image') {
-        const filter = obj.dict.get('Filter');
-        if (filter?.toString() === '/DCTDecode') {
-          const stream = await obj.getStream();
-          embeddedImages.push(stream);
-        }
+      let obj = xObjectDict.get(key);
+      // Dereference PDFRef → actual stream object
+      if (obj && typeof obj === 'object' && obj.constructor?.name === 'PDFRef') {
+        obj = pdfDoc.context.lookup(obj);
       }
+      const dict = obj?.dict || obj;
+      if (!dict || typeof dict.get !== 'function') continue;
+      if (dict.get(PDFName.of('Subtype'))?.toString() !== '/Image') continue;
+      if (dict.get(PDFName.of('Filter'))?.toString() !== '/DCTDecode') continue;
+      const bytes = obj instanceof PDFRawStream ? obj.getContents() : (dict.getContents?.() ?? null);
+      if (bytes) embeddedImages.push(bytes);
     }
   }
 
