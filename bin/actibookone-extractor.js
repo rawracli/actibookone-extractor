@@ -1,13 +1,15 @@
+#!/usr/bin/env node
+
 import { program } from 'commander';
 import { resolve } from 'node:path';
 import { recon } from '../src/downloader.js';
 import { downloadBook } from '../src/downloader.js';
 import { buildPdf, verifyPdf } from '../src/pdf.js';
-import { defaultOutputDir, extractContentId } from '../src/utils.js';
+import { defaultOutputDir, extractContentId, defaultPdfName } from '../src/utils.js';
 
 program
   .name('actibookone-extractor')
-  .description('Download original ActiBook One page images and build a verified PDF')
+  .description('Download original ActiBookOne page images and build a verified PDF')
   .version('1.0.0')
   .arguments('[url]')
   .option('-o, --out <dir>', 'Output directory (default: ./output/<contentId>)')
@@ -70,7 +72,7 @@ program
 
 program
   .command('recon <url>')
-  .description('Run diagnostics on an ActiBook One viewer (network, DOM, page count)')
+  .description('Run diagnostics on an ActiBookOne viewer (network, DOM, page count)')
   .option('-c, --chrome-path <path>', 'Chromium executable path', process.env.CHROME_PATH)
   .option('--headed', 'Run browser in headed mode for debugging')
   .action(async (url, options) => {
@@ -85,7 +87,7 @@ program
 
 program
   .command('download <url>')
-  .description('Download original JPEG pages from an ActiBook One viewer')
+  .description('Download original JPEG or PNG pages from an ActiBookOne viewer')
   .option('-o, --out <dir>', 'Output directory (default: ./output/<contentId>)')
   .option('-c, --chrome-path <path>', 'Chromium executable path', process.env.CHROME_PATH)
   .option('--headed', 'Run browser in headed mode')
@@ -116,12 +118,12 @@ program
 
 program
   .command('build <book-dir>')
-  .description('Build PDF from existing JPEG pages in a book directory')
-  .option('-o, --out <file>', 'Output PDF path (default: <book-dir>/<contentId>.pdf)')
+  .description('Build PDF from existing JPEG or PNG pages in a book directory')
+  .option('-o, --out <file>', 'Output PDF path (default: <book-dir>/<folder-name>.pdf)')
   .option('--dpi <n>', 'DPI for page size calculation', '288')
   .action(async (bookDir, options) => {
     try {
-      const pdfPath = options.out ? resolve(options.out) : resolve(bookDir, 'book.pdf');
+      const pdfPath = options.out ? resolve(options.out) : resolve(bookDir, defaultPdfName(bookDir));
       const sourceDir = resolve(bookDir, 'raw');
       const result = await buildPdf(sourceDir, pdfPath, {
         dpi: Number(options.dpi),

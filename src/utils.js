@@ -1,9 +1,14 @@
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { mkdir, writeFile, access, constants, unlink } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export function defaultOutputDir(contentId) {
   return resolve(process.cwd(), 'output', contentId);
+}
+
+export function defaultPdfName(bookDir) {
+  // <book-dir>/<name-of-book-dir>.pdf
+  return basename(resolve(bookDir)) + '.pdf';
 }
 
 export function rawDir(outputDir) {

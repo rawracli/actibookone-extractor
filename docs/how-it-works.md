@@ -1,79 +1,98 @@
 # How It Works
 
-## Overview
+This page explains what happens behind the scenes when you run the extractor, and why it works this way.
 
-The ActiBookOne viewer loads pages through an iframe (`/pdfViewer/actibook.html`). Each book page is rendered as a CSS `background-image` on elements with IDs like `book_page_1`, `book_page_2`, etc. Canvases in the viewer are used for annotations, search highlights, and text selection - **not** for the page images themselves.
+## The big picture
 
-The extractor obtains the **original JPEG files** that the viewer downloads, preserving full quality and avoiding any re-sampling or screenshot artifacts.
+The ActiBookOne viewer loads the book inside an iframe (`/pdfViewer/actibook.html`). Each page of the book is shown as a CSS `background-image` on an element with an ID like `book_page_1`, `book_page_2`, and so on.
 
-## Step by Step
+The `<canvas>` elements in the viewer are **not** the pages. They are only used for annotations, search highlights and text selection.
 
-### 1. Recon & Page Count
+So the extractor does not copy what is on the screen. Instead, it downloads the same **original image files** (JPEG or PNG) that the viewer downloads. This keeps the full quality and avoids screenshot artifacts.
+
+## Step by step
+
+### 1. Check the viewer and get the page count
 
 ```
-Playwright Chromium → detail URL → wait for DOM → capture all image/* responses
+Playwright Chromium → open detail URL → wait for the page → record all image/* responses
 ```
 
-The viewer also fetches a `contentinfo.json` that contains `"total"` (number of pages). This is the authoritative page count; no manual configuration is needed.
+While loading, the viewer fetches a file called `contentinfo.json`. It contains a `"total"` value, which is the number of pages. The extractor uses it as the official page count, so you never have to enter it yourself.
 
-### 2. Signed URL Template
+### 2. Build the signed URL template
 
-The viewer loads images from URLs like:
+The viewer loads page images from URLs like this:
 
 ```
 https://files.actibookone.com/contents/<TENANT_ID>/<CONTENT_ID>-<TIMESTAMP>/images/1/10.jpg?POLICY=...&SIGNATURE=...&KEY-PAIR-ID=...
 ```
 
-The extractor waits for the first image response, extracts the **origin + path prefix + signed query**, and builds a template:
+The extractor waits for the first image response (a URL that ends in `/images/1/<number>.jpg` or `.png`) and splits its URL into three parts: the path prefix, the file extension and the signed query string. From these it builds a template:
 
 ```
-prefix = "https://files.actibookone.com/contents/<TENANT_ID>/<CONTENT_ID>-<TIMESTAMP>/images/1/"
+prefix    = "https://files.actibookone.com/contents/<TENANT_ID>/<CONTENT_ID>-<TIMESTAMP>/images/1/"
 signature = "?POLICY=...&SIGNATURE=...&KEY-PAIR-ID=..."
-template(page) = prefix + page + ".jpg" + signature
+ext       = "jpg"   # or "png", taken from the first image URL
+template(page) = prefix + page + "." + ext + signature
 ```
 
-The signed query is **opaque** - it is reused exactly as the viewer uses it. No reconstruction or normalization is attempted.
+The extension is read once. A book therefore uses the same extension for all of its pages.
 
-### 3. Sequential Download
+The signed query string is treated as a black box. It is reused exactly as the viewer sent it, and the extractor never edits or rebuilds it.
 
-For each source page `1 … total`:
+### 3. Download the pages one by one
 
-1. **Skip check**: if `raw/source_XXX.jpg` exists and passes JPEG validation (SOI `0xFFD8`, EOI `0xFFD9`), skip.
-2. **Request**: `GET ${prefix}${page}.jpg${signature}` with `Referer: https://saas.actibookone.com/`.
-3. **Validate**: response must be `200 OK`, `Content-Type: image/jpeg`, and the body must pass JPEG signature/trailer check.
-4. **Atomic write**: write to `raw/source_XXX.jpg.part`, then `rename` → `source_XXX.jpg`.
-5. **Log**: append JSONL line to `logs/downloads.jsonl`.
-6. **Delay**: random 1000–2000 ms before next page.
+For each page from `1` to `total`, the extractor does this:
 
-Up to 3 retries per page. Failures recorded in `logs/failures.json` and retried automatically on re-run.
+1. **Skip check.** If `raw/source_XXX.<ext>` already exists and is a valid image, the page is skipped. A valid JPEG is at least 1000 bytes, starts with `FF D8` and ends with `FF D9`. A valid PNG is at least 100 bytes and starts with the 8-byte PNG signature. The format is detected from the first bytes of the file, not from its name.
+2. **Request.** The page is requested as `GET ${prefix}${page}.${ext}${signature}` with the header `Referer: https://saas.actibookone.com/`.
+3. **Check the response.** It must be `200 OK` and its Content-Type must start with `image/`. Anything else is an error, and the page is retried.
+4. **Save safely.** The response body is first written to `raw/source_XXX.<ext>.part`. The `.part` file is then checked with the validity rules from step 1. Only if it is valid, it is renamed to `source_XXX.<ext>`. If it is not valid, the page counts as failed and is retried. A half-finished download therefore never looks like a finished one.
+5. **Log.** One line is added to `logs/downloads.jsonl`.
+6. **Wait.** Pause for a random time between 1000 and 2000 ms before the next page.
 
-### 4. PDF Assembly
+Each page gets up to 3 attempts. Pages that still fail are saved in `logs/failures.json` and are retried the next time you run the command.
 
-`pdf-lib` creates a PDF with one page per source image:
+### 4. Build the PDF
 
-- Page size = source pixels / 288 DPI × 72 pt/inch = 515 × 728 pt (for 2060 × 2912 px sources). Each page's size is derived from its actual JPEG dimensions.
-- Each JPEG is embedded **as-is** via `PDFDocument.embedJpg()` - no re-encoding, no quality loss.
-- No `/Filter` other than `/DCTDecode` is added.
+`pdf-lib` creates one PDF page for each image:
 
-### 5. Byte-Level Verification
+- **Page size** = image pixels ÷ DPI × 72 points. At the default 288 DPI, a 2060 × 2912 px image becomes 515 × 728 pt. The width and height are read from the file header of each JPEG or PNG.
+- **Embedding.** JPEG images are embedded as-is with `PDFDocument.embedJpg()` — no re-encoding, image data keeps the `/DCTDecode` filter. PNG images are embedded with `PDFDocument.embedPng()` — they are re-packed with FlateDecode compression, so embedded bytes differ from the source file.
 
-The verifier loads the generated PDF, walks each page's `/Resources → /XObject` dictionary, finds every `/Subtype /Image` with `/Filter /DCTDecode`, extracts the raw stream, and compares it **byte-for-byte** with the corresponding source JPEG (`source_001.jpg` … `source_NNN.jpg` in order).
+The PDF is built from the JPEGs or PNGs found in the `raw/` folder, in page order.
 
-All N embedded images must match their sources exactly, with correct page count and page size derived from each source JPEG's dimensions.
+### 5. Verify the result
+
+The verifier opens the finished PDF and, for every page, looks into `/Resources → /XObject` for images that use the `/DCTDecode` or `/FlateDecode` filter. It extracts the raw image data:
+
+- For JPEG pages: compares it **byte for byte** with the matching source file (`source_001.jpg`, `source_002.jpg`, …). The embedded bytes are identical to the source (DCTDecode passthrough).
+- For PNG pages: checks only that the dimensions are readable from the source file (embedded FlateDecode-compressed bytes differ from the source; pixels are preserved but re-packed).
+
+The check passes only if all of these are true:
+
+- The PDF has the same number of pages as there are source images.
+- JPEG embedded images are byte-for-byte identical to their source files.
+- PNG dimensions are readable from the source files.
+
+The verifier also reports the expected page size of each page. That size is calculated from the source image at 288 DPI. The verifier does **not** read the real page sizes from the PDF, so page sizes are not part of the pass/fail result.
+
+If verification fails, the command exits with code `1`.
 
 ---
 
-## Why This Approach?
+## Why this approach?
 
-| Alternative | Problem |
-|-------------|---------|
-| Screenshots (`page.screenshot()`) | Includes UI, limited to viewport resolution, re-encoded |
-| `canvas.toDataURL()` | Canvases are overlays (annotations/search), not page images |
-| Printing to PDF | Re-renders the page; cannot guarantee byte-identical images |
-| `img2pdf` (external) | Requires Python + PIL; not cross-platform |
+| Other approach | Why it is not used |
+| -------------- | ------------------ |
+| Screenshots (`page.screenshot()`) | Includes the viewer's interface, is limited to the screen resolution, and re-encodes the image |
+| `canvas.toDataURL()` | The canvases only hold annotations and search highlights, not the page images |
+| "Print to PDF" from the browser | Redraws the page, so the images cannot be guaranteed to be identical to the originals |
+| `img2pdf` | Needs Python and extra libraries, and is harder to use on every platform |
 
-Original network JPEGs are the only source that guarantees:
+Downloading the original image files is the only approach that gives you all three of these:
 
-- No resolution loss
-- No UI contamination
-- Verifiable byte identity
+- The full original resolution
+- No interface elements in the pages
+- A result you can check against the source. For JPEG pages this is a byte-for-byte comparison. For PNG pages the verifier only checks that the image size can be read. The pixels are preserved because PNG is lossless and `pdf-lib` only re-packs them, not because the verifier compares them

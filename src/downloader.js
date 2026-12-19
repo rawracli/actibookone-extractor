@@ -1,18 +1,13 @@
-import { chromium } from 'playwright';
 import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sourcePath, rawDir, logsDir, ensureDirs, writeJsonAtomic, appendJsonl, maskSignedUrl, downloadJpeg, randomDelay, isValidImage } from './utils.js';
 import { resolvePages } from './pages.js';
+import { launchBrowser } from './browser.js';
 
 export async function recon(url, options = {}) {
-  const { chromePath, headed = false, outputDir } = options;
-  const launchOptions = {
-    headless: !headed,
-    args: ['--disable-dev-shm-usage'],
-  };
-  if (chromePath) launchOptions.executablePath = chromePath;
+  const { chromePath, headed = false, outputDir, verbose = false } = options;
 
-  const browser = await chromium.launch(launchOptions);
+  const browser = await launchBrowser({ chromePath, headed, verbose });
   const context = await browser.newContext({
     viewport: { width: 1600, height: 1000 },
     deviceScaleFactor: 1,
@@ -251,14 +246,9 @@ function maskSignedUrlInHtml(html) {
 }
 
 export async function deriveSignedTemplate(url, options = {}) {
-  const { chromePath, headed = false } = options;
-  const launchOptions = {
-    headless: !headed,
-    args: ['--disable-dev-shm-usage'],
-  };
-  if (chromePath) launchOptions.executablePath = chromePath;
+  const { chromePath, headed = false, verbose = false } = options;
 
-  const browser = await chromium.launch(launchOptions);
+  const browser = await launchBrowser({ chromePath, headed, verbose });
   const context = await browser.newContext({
     viewport: { width: 1600, height: 1000 },
     locale: 'ja-JP',
@@ -293,15 +283,10 @@ export async function downloadBook(url, outputDir, options = {}) {
     chromePath,
     headed = false,
     pageRanges,
+    verbose = false,
   } = options;
 
-  const launchOptions = {
-    headless: !headed,
-    args: ['--disable-dev-shm-usage'],
-  };
-  if (chromePath) launchOptions.executablePath = chromePath;
-
-  const browser = await chromium.launch(launchOptions);
+  const browser = await launchBrowser({ chromePath, headed, verbose });
   const context = await browser.newContext({
     viewport: { width: 1600, height: 1000 },
     locale: 'ja-JP',

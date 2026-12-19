@@ -1,7 +1,7 @@
 {
   "name": "actibookone-extractor",
   "version": "1.0.0",
-  "description": "Download original ActiBook One page images and build a verified, image-based PDF.",
+  "description": "Download original ActiBookOne page images and build a verified, image-based PDF.",
   "type": "module",
   "main": "src/index.js",
   "bin": {
@@ -21,7 +21,7 @@
   "dependencies": {
     "commander": "^15.1.0",
     "pdf-lib": "1.17.1",
-    "playwright": "1.58.2"
+    "playwright": "1.66.1"
   },
   "devDependencies": {
     "@eslint/js": "9.39.1",

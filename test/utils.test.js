@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { writeJsonAtomic } from '../src/utils.js';
 import { maskSignedUrl } from '../src/utils.js';
 import { isValidJpeg } from '../src/utils.js';
+import { defaultPdfName } from '../src/utils.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeFile, readFile, unlink } from 'node:fs/promises';
@@ -66,4 +67,10 @@ test('isValidJpeg rejects missing EOI', async () => {
   const ok = await isValidJpeg(file);
   assert.equal(ok, false);
   await unlink(file).catch(() => {});
+});
+
+test('defaultPdfName uses the folder name as the PDF name', () => {
+  assert.equal(defaultPdfName('/home/user/output/123456'), '123456.pdf');
+  assert.equal(defaultPdfName('/tmp/ab-test/book-id'), 'book-id.pdf');
+  assert.equal(defaultPdfName('./mybook'), 'mybook.pdf');
 });

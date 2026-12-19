@@ -1,185 +1,201 @@
 # ActiBookOne Extractor
 
-> **A CLI tool to download original page images from ActiBookOne viewers and build verified, image-based PDFs.**
+> A command-line tool that downloads the original page images from an ActiBookOne viewer and combines them into a verified PDF.
 
-[![CI](https://github.com/USERNAME/actibookone-extractor/actions/workflows/ci.yml/badge.svg)](https://github.com/USERNAME/actibookone-extractor/actions/workflows/ci.yml)
+[![CI](https://github.com/rawracli/actibookone-extractor/actions/workflows/ci.yml/badge.svg)](https://github.com/rawracli/actibookone-extractor/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node >= 20](https://img.shields.io/badge/Node-%3E%3D20-green.svg)](https://nodejs.org)
 
 ---
 
+## What does it do?
+
+ActiBookOne shows books in a web viewer. This tool opens that viewer in a browser, downloads the original JPEG or PNG files of every page, and puts them into one PDF. It does **not** take screenshots. JPEG pages are placed into the PDF exactly as they are. PNG pages are re-packed by `pdf-lib`: the pixels stay the same, but the file bytes change. See [Features](#features) for how each format is verified.
+
 ## Features
 
-- **Extracts original JPEG pages** directly from the ActiBookOne viewer's network responses - no screenshots, no re-encoding.
-- **Resume-safe downloads**: atomic writes, 3 retries per page, 1–2 s random delay, skips already-valid files.
-- **PDF without re-encoding**: `pdf-lib` embeds the original JPEGs; page size matches the source pixel dimensions at 288 DPI (2060 × 2912 px → 515 × 728 pt).
-- **Byte-level verification**: every embedded DCTDecode stream is compared byte-for-byte with its source JPEG.
-
----
+- **Original quality.** Pages are downloaded straight from the viewer's network responses.
+- **No quality loss.** [`pdf-lib`](https://pdf-lib.js.org/) embeds each JPEG page as-is. PNG pages keep their pixels (PNG is lossless) but are re-packed by `pdf-lib`. The page size follows the image size (at 288 DPI, a 2060 × 2912 px image becomes 515 × 728 pt).
+- **Verified result.** After building, the tool checks the PDF against the source files. It checks that the PDF has one page for every source image. JPEG pages are compared byte for byte. For PNG pages it only checks that the image size can be read from the source file, and it does not compare pixels.
+- **Safe to resume.** If a download stops, run the same command again. Finished pages are skipped, and failed pages are retried (3 attempts per page by default).
 
 ## Requirements
 
-- **Node.js ≥ 20**
-- **Playwright Chromium** (bundled; installed via `npx playwright install chromium`)
+- **Node.js 20 or newer**
+- **A Chromium-based browser.** Either Playwright's Chromium (installed with the command below), or Chrome, Chromium or Edge that is already installed on your computer. The tool looks for a browser automatically (see [Which browser is used?](#which-browser-is-used))
 
----
-
-## Quick Start
+## Quick start
 
 ```bash
-# Clone and install
-git clone https://github.com/USERNAME/actibookone-extractor.git
+# 1. Get the code and install dependencies
+git clone https://github.com/rawracli/actibookone-extractor.git
 cd actibookone-extractor
 npm install
 
-# Install Playwright Chromium (one-time)
+# 2. Install the browser (one time only; optional if Chrome, Chromium or Edge is already installed)
 npx playwright install chromium
 
-# One-shot extraction → PDF
-npx actibookone-extractor "<ActiBookOne detail URL>"
-
-# Alternative using npm script:
+# 3. Download all pages and build the PDF
 npm run extract -- "<ActiBookOne detail URL>"
 ```
 
-Output goes to `./output/<contentId>/`:
-- `raw/source_001.jpg` … `raw/source_NNN.jpg` - original JPEGs
-- `<contentId>.pdf` - verified PDF
-- `logs/` - JSONL download log, failures, progress, recon info
+Notes:
 
----
+- The URL looks like `https://saas.actibookone.com/content/detail?param=...`. Always put it in quotes, because it contains characters such as `?` and `&` that the shell would otherwise interpret.
+- Running `node bin/actibookone-extractor.js "<URL>"` does the same thing as `npm run extract -- "<URL>"`.
+- If step 2 hangs at 100%, you can skip it. See [Troubleshooting](#troubleshooting).
 
-## Usage
+When it finishes, you will find everything in `./output/<contentId>/`:
 
-### Subcommands
+| Path | What it is |
+| ---- | ---------- |
+| `<contentId>.pdf` | The finished, verified PDF |
+| `raw/source_001.jpg` … `raw/source_NNN.jpg` | The original page images (`.png` if the book uses PNG) |
+| `logs/` | Download logs, failures and progress (see [Output layout](#output-layout)) |
 
-| Command | Description |
-|---------|-------------|
-| `actibookone-extractor <url>` | Full pipeline: recon → download → PDF → verify |
-| `actibookone-extractor download <url>` | Download JPEGs only |
-| `actibookone-extractor build <book-dir>` | Build PDF from existing JPEGs |
-| `actibookone-extractor verify <book-dir>` | Verify page count, dimensions, byte identity |
-| `actibookone-extractor recon <url>` | Diagnostics: network, DOM, page count |
+## Commands
 
-### Common Options
+Add the command name after `npm run extract --`, for example `npm run extract -- download "<URL>"`.
 
-| Option | Default | Description |
-|--------|---------|-------------|
-| `-o, --out <dir>` | `./output/<contentId>` | Output directory |
-| `-c, --chrome-path <path>` | Playwright bundled Chromium | Custom Chromium executable |
-| `--headed` | `false` | Run browser in headed mode (debug) |
-| `--delay-min <ms>` | `1000` | Minimum delay between pages |
-| `--delay-max <ms>` | `2000` | Maximum delay between pages |
-| `--retries <n>` | `3` | Retries per page |
-| `--pages <ranges>` | all | Page ranges, e.g. `1-10,15` |
-| `--dpi <n>` | `288` | DPI for PDF page size |
-| `--quiet` | `false` | Suppress progress output |
+| Command | What it does |
+| ------- | ------------ |
+| `<url>` | Runs everything: check the viewer → download → build PDF → verify |
+| `download <url>` | Only downloads the JPEG or PNG pages |
+| `build <book-dir>` | Builds a PDF from JPEGs or PNGs you already downloaded |
+| `verify <book-dir>` | Checks page count; JPEG pages verified byte for byte, PNG pages by dimensions |
+| `recon <url>` | Diagnostics: shows what the viewer loads and how many pages it has |
 
-### Examples
+## Options
+
+Not every option works with every command. The "Used by" column shows where each one applies.
+
+| Option | Default | Used by | Description |
+| ------ | ------- | ------- | ----------- |
+| `-o, --out <dir>` | `./output/<contentId>` | full run, `download` | Folder for the output |
+| `-o, --out <file>` | `<book-dir>/<folder-name>.pdf` | `build` | Path of the PDF to create |
+| `-c, --chrome-path <path>` | Detected automatically | full run, `download`, `recon` | Use a specific Chromium, Chrome or Edge. You can also set the `CHROME_PATH` environment variable |
+| `--headed` | off | full run, `download`, `recon` | Show the browser window (useful for debugging) |
+| `--delay-min <ms>` | `1000` | full run, `download` | Shortest wait between pages |
+| `--delay-max <ms>` | `2000` | full run, `download` | Longest wait between pages |
+| `--retries <n>` | `3` | full run, `download` | Attempts per page before giving up |
+| `--pages <ranges>` | all pages | full run, `download` | Only download some pages, e.g. `1-10,15` |
+| `--dpi <n>` | `288` | full run, `build` | DPI used to calculate the PDF page size |
+| `--quiet` | off | full run | Hide progress messages |
+| `--verbose` | off | `download` | Show detailed progress messages |
+
+## Examples
 
 ```bash
-# Full extraction (resumable)
-npx actibookone-extractor "https://saas.actibookone.com/content/detail?param=..."
+# Full run (safe to repeat)
+npm run extract -- "https://saas.actibookone.com/content/detail?param=..."
 
-# Download only, page range, custom output
-npx actibookone-extractor download "<url>" --pages 1-50 --out ./my-book
+# Download only pages 1–50 into a custom folder
+npm run extract -- download "<url>" --pages 1-50 --out ./my-book
 
-# Build PDF from existing JPEGs
-npx actibookone-extractor build ./output/<contentId>
+# Build a PDF from JPEGs you already have
+npm run extract -- build ./output/<contentId>
 
-# Verify an existing book
-npx actibookone-extractor verify ./output/<contentId>
+# Check an existing PDF against its source images
+npm run extract -- verify ./output/<contentId>
 
-# Diagnostics only
-npx actibookone-extractor recon "<url>" --headed
+# See what the viewer loads, with a visible browser
+npm run extract -- recon "<url>" --headed
 ```
 
-### Resume
+### Resuming
 
-Re-running the same command in the same output directory is safe:
+Running the same command again in the same output folder is always safe:
 
-- Valid JPEGs (`source_XXX.jpg` with correct SOI/EOI markers) are skipped.
-- Failures are recorded in `logs/failures.json` and retried automatically.
-- A corrupt `source_XXX.jpg` is never left behind; stray `.part` files are overwritten on resume.
+- Pages that are already downloaded and valid are skipped.
+- Pages that failed last time are listed in `logs/failures.json` and are retried.
+- A broken page file (`source_XXX.jpg` or `source_XXX.png`) is never left behind. Leftover `.part` files are simply overwritten.
 
----
+### Exit codes
 
-## Output Layout
+| Code | Meaning |
+| ---- | ------- |
+| `0` | Success |
+| `1` | An error occurred, or the PDF failed verification |
+| `2` | Some pages could not be downloaded (the PDF is not built) |
+
+## Output layout
 
 ```
 output/<contentId>/
 ├── raw/
-│   ├── source_001.jpg
+│   ├── source_001.jpg         # .png if the book uses PNG
 │   ├── source_002.jpg
 │   └── ...
 ├── <contentId>.pdf
 └── logs/
-    ├── downloads.jsonl     # JSONL: one line per download event
-    ├── failures.json       # { source, error, attempts }
-    ├── progress.json       # { total, present, missing, lastSource }
-    ├── download-summary.json
-    ├── network-images.json # captured image/* responses
-    └── recon.json          # viewer diagnostics
+    ├── downloads.jsonl        # one line per download attempt
+    ├── failures.json          # pages that failed, with the error and number of attempts
+    ├── progress.json          # total, present, missing, last page
+    ├── download-summary.json  # summary of the last download run
+    ├── network-images.json    # image responses seen in the viewer
+    └── recon.json             # viewer diagnostics
 ```
 
-Page numbering: `source_001.jpg` … `source_NNN.jpg` follow the source index. The PDF contains one source page per PDF page, in source order.
+`source_001` is page 1 of the book, `source_002` is page 2, and so on. The PDF contains the pages in the same order.
 
----
+## How it works (short version)
 
-## How It Works
+1. **Check the viewer.** Open the URL in Chromium and read the total page count from `contentinfo.json`.
+2. **Get the signed URL.** Catch one real image request from the viewer and reuse its signature to build the URL of every other page.
+3. **Download.** Save each page as a JPEG or PNG, with retries and a short random pause between pages.
+4. **Build the PDF.** Embed JPEGs without re-encoding; PNGs are re-packed by pdf-lib.
+5. **Verify.** Compare JPEG images in the PDF with source files byte for byte; check PNG dimensions only.
 
-1. **Recon**: Opens the ActiBookOne detail URL in Playwright Chromium, records all `image/*` network responses, and reads `contentinfo.json` for the total page count.
-2. **Signed URL**: Captures a live image response, preserves its signed query exactly, and derives the template `prefix + page_number.jpg + signature`.
-3. **Download**: Iterates pages, downloads each JPEG with retries and atomic `.part` → `rename`. Validates SOI (`0xFFD8`) and EOI (`0xFFD9`) markers.
-4. **PDF Build**: Uses `pdf-lib` to embed every JPEG directly via `embedJpg` (no re-encoding). Page size = source pixels / 288 DPI × 72 = 515 × 728 pt for 2060 × 2912 px sources. Each page's size is derived from its actual JPEG dimensions.
-5. **Verify**: Loads the PDF, walks each page's `/XObject` dictionary, extracts every `/DCTDecode` stream, and compares byte-for-byte with the corresponding source JPEG.
+**Why not screenshots?** The viewer draws each page as a CSS `background-image`. The canvases on top of it only show annotations and search highlights. The image files from the network are the untouched originals.
 
-**Why not screenshots?** The viewer renders pages as CSS `background-image` on `[id^="book_page_"]` elements; canvases are overlays (annotations/search). Network JPEGs are the untouched originals.
+More detail: [docs/how-it-works.md](docs/how-it-works.md)
 
-Details: [docs/how-it-works.md](docs/how-it-works.md)
+## Which browser is used?
 
----
+The tool uses the first browser it finds, in this order:
+
+1. The path from `--chrome-path`
+2. The path in the `CHROME_PATH` environment variable
+3. Playwright's own Chromium, if it is installed
+4. A browser already installed on your computer: Chromium, Chrome or Edge on Linux, Windows and macOS
+
+A normal run prints `[browser] using: <path>` so you can see which one was chosen (use `--quiet` to hide it).
 
 ## Troubleshooting
 
-| Issue | Resolution |
-|-------|------------|
-| `Error: Could not derive signed image URL template` | Likely causes: wrong URL, page not fully loaded (try `recon --headed`), viewer structure changed. Re-run; a new browser session obtains a fresh signature. |
-| `Error: Browser not found` | Run `npx playwright install chromium` or set `CHROME_PATH` / `--chrome-path`. |
-| `playwright install` hangs or fails on unsupported distros | Playwright falls back to an Ubuntu Chromium build and extraction can hang. Download a Chromium for your distro manually, extract it, then pass `--chrome-path /path/to/chrome` or set `CHROME_PATH=/path/to/chrome`. |
-| Some pages missing in PDF | Check `logs/failures.json`. Re-run the same command to retry failed pages. |
+| Problem | What to try |
+| ------- | ----------- |
+| `Could not derive signed source URL template` (or `... image URL template`) | Check that the URL is correct. Run `npm run extract -- recon "<url>" --headed` to see what the viewer loads, then try again |
+| `No Chromium/Chrome browser found` | Install Chrome, Chromium or Edge, or run `npx playwright install chromium`. If your browser is in an unusual place, point to it with `--chrome-path` or `CHROME_PATH` |
+| `npx playwright install chromium` stops at 100% | Usually a Playwright bug on Node.js 24.16+. You do not need that install: the tool finds Chromium, Chrome or Edge on your computer by itself. On Arch Linux: `sudo pacman -S chromium`. On Windows, Edge is already installed. If your browser is not found, add `--chrome-path` |
+| Some pages are missing | Look at `logs/failures.json`, then run the same command again |
+| `npx actibookone-extractor <url>` shows syntax errors | Use `npm run extract -- "<url>"` instead, or run `npm link` first so `actibookone-extractor <url>` works |
 
 Full guide: [docs/troubleshooting.md](docs/troubleshooting.md)
 
----
-
 ## Limitations
 
-- **Image-based PDF only** - no OCR, no selectable text layer.
-- **ActiBookOne only** - other viewers or future structure changes may break extraction.
-- **Signed URLs are temporary** - they expire; re-run to refresh.
+- **The PDF has no text layer.** It only contains page images, and there is no OCR.
+- **PNG pages are verified less strictly than JPEG pages.** The verifier does not compare PNG pixels, and it does not read the real page sizes from the PDF.
+- **Only ActiBookOne is supported.** Other viewers do not work, and a change in the ActiBookOne viewer may break the tool.
+- **Signed URLs expire.** If downloads start failing with 403 or 404 errors, just run the command again to get a fresh signature.
 
----
+## Legal and responsible use
 
-## Legal / Responsible Use
+This tool is meant for **personal, offline access to content you are allowed to view and keep**.
 
-This tool is for **personal offline access to content you are entitled to view and keep**.
-- Respect the service's Terms of Service and the content owner's copyright.
+- Follow the terms of service of the platform and the copyright of the content owner.
+- The tool does not contain or distribute any book content.
 - The author is not responsible for misuse.
-- The tool does not include or distribute any book content.
-- Not affiliated with ActiBook or any content owner.
-
----
+- This project is not affiliated with ActiBook or any content owner.
 
 ## Contributing
 
-1. Fork the repo.
-2. Create a feature branch.
-3. Run `npm run lint && npm test` before committing.
-4. Open a PR with a clear description.
-
----
+1. Fork the repository.
+2. Create a branch for your change.
+3. Run `npm run lint && npm test` before you commit.
+4. Open a pull request and describe what you changed and why.
 
 ## License
 
-MIT - see [LICENSE](LICENSE)
+MIT. See [LICENSE](LICENSE).
